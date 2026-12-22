@@ -192,8 +192,11 @@ function renderRecent(){
     const d = s.draft || {};
     const sub = s.status === "registration_failed" && s.registration && s.registration.error
       ? '<div class="muted">' + escapeHtml(s.registration.error) + '</div>' : "";
+    const thumb = s.photoBase64
+      ? '<img class="thumb" src="data:image/jpeg;base64,' + s.photoBase64 + '">'
+      : '<div class="thumb" style="background:#eee;display:flex;align-items:center;justify-content:center;font-size:20px">✅</div>';
     return '<div class="card"><div class="row">'
-      + '<img class="thumb" src="data:image/jpeg;base64,' + (s.photoBase64||"") + '">'
+      + thumb
       + '<div style="flex:1;min-width:0">'
       + '<div>' + (d.vendorName ? escapeHtml(d.vendorName) : (s.capturedAt ? new Date(s.capturedAt).toLocaleString("ja-JP") : "")) + '</div>'
       + (d.totalInclTax ? '<div class="muted">¥' + Number(d.totalInclTax).toLocaleString() + '</div>' : "")
