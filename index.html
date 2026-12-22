@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>伝票撮影 (Jコスト下書き)</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="assets/icon-192.png">
+<style>
+  :root{
+    --ink:#2b2420; --paper:#f4efe6; --accent:#2d5a4a; --accent2:#7a2e2e;
+    --card:#ffffff; --muted:#8a7f72; --warn:#b5651d; --bad:#a33;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;padding-bottom:70px}
+  header{background:var(--accent);color:#fff;padding:14px 16px;position:sticky;top:0;z-index:10}
+  header h1{font-size:17px;margin:0}
+  main{padding:14px 12px;max-width:640px;margin:0 auto}
+  .tabs{display:flex;position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid #ddd;z-index:10}
+  .tabs button{flex:1;padding:12px 0;border:none;background:none;font-size:14px;color:var(--muted)}
+  .tabs button.active{color:var(--accent);font-weight:bold;border-top:2px solid var(--accent)}
+  section{display:none}
+  section.active{display:block}
+
+  .capture-btn{display:block;width:100%;padding:22px;border:none;border-radius:14px;background:var(--accent);color:#fff;font-size:18px;font-weight:bold;text-align:center}
+  input[type=file]{display:none}
+  .hint{color:var(--muted);font-size:12px;margin:8px 0 18px}
+
+  .card{background:var(--card);border-radius:12px;padding:12px;margin-bottom:10px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+  .card .row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .badge{font-size:11px;padding:3px 8px;border-radius:20px;color:#fff;white-space:nowrap}
+  .b-pending{background:#9a9a9a}
+  .b-needs_review{background:var(--warn)}
+  .b-approved{background:#3a7bd5}
+  .b-rejected{background:var(--bad)}
+  .b-registered{background:var(--accent)}
+  .b-registration_failed{background:var(--bad)}
+  .thumb{width:56px;height:56px;object-fit:cover;border-radius:8px;flex-shrink:0}
+  .muted{color:var(--muted);font-size:12px}
+
+  .review-card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:16px;box-shadow:0 1px 4px rgba(0,0,0,.1)}
+  .review-card img{width:100%;max-height:260px;object-fit:contain;background:#eee;border-radius:10px;margin-bottom:10px}
+  .field{margin-bottom:10px}
+  .field label{display:block;font-size:12px;color:var(--muted);margin-bottom:3px}
+  .field input,.field select{width:100%;padding:8px;border:1px solid #ccc;border-radius:8px;font-size:15px}
+  table.items{width:100%;border-collapse:collapse;margin-bottom:10px;font-size:13px}
+  table.items th,table.items td{border-bottom:1px solid #eee;padding:4px 2px;text-align:left}
+  table.items input{width:100%;padding:4px;border:1px solid #ddd;border-radius:6px;font-size:13px}
+  .warn-box{background:#fff3e0;color:var(--warn);padding:8px 10px;border-radius:8px;font-size:12px;margin-bottom:10px}
+  .actions{display:flex;gap:8px;margin-top:10px}
+  .actions button{flex:1;padding:12px;border:none;border-radius:10px;font-size:15px;font-weight:bold}
+  .btn-approve{background:var(--accent);color:#fff}
+  .btn-approve:disabled{background:#bbb;color:#eee}
+  .btn-reject{background:#eee;color:var(--bad)}
+  .empty{color:var(--muted);text-align:center;padding:40px 0;font-size:14px}
+</style>
+</head>
+<body>
+
+<header><h1>伝票撮影 (Jコスト下書き)</h1></header>
+
+<main>
+  <section id="tab-capture" class="active">
+    <label class="capture-btn" for="photoInput">📷 納品書を撮影する</label>
+    <input id="photoInput" type="file" accept="image/*" capture="environment">
+    <div class="hint" id="uploadStatus"></div>
+    <div id="recentList"></div>
+  </section>
+
+  <section id="tab-review">
+    <div id="reviewList"></div>
+  </section>
+</main>
+
+<div class="tabs">
+  <button id="tabBtnCapture" class="active" onclick="showTab('capture')">撮影</button>
+  <button id="tabBtnReview" onclick="showTab('review')">確認<span id="reviewCount"></span></button>
+</div>
+
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
+import {getAuth,signInAnonymously} from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
+import {getDatabase,ref,push,set,update,onValue} from "https://www.gstatic.com/firebasejs/10.12.5/firebase-database.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyBYu8Gsv1QMXDJeFRfzqq9ExhxnvFTFVCM",
+  authDomain: "jyoujyou-slip-capture.firebaseapp.com",
+  databaseURL: "https://jyoujyou-slip-capture-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "jyoujyou-slip-capture",
+  storageBucket: "jyoujyou-slip-capture.firebasestorage.app",
+  messagingSenderId: "27196663036",
+  appId: "1:27196663036:web:4a3e9135760a896d9ba379"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getDatabase(app);
+
+let vendorsCache = {};
+let slips = {};
+
+signInAnonymously(auth).then(() => {
+  onValue(ref(db, "slips"), (snap) => {
+    slips = snap.val() || {};
+    renderRecent();
+    renderReview();
+  });
+  onValue(ref(db, "vendorsCache"), (snap) => {
+    vendorsCache = snap.val() || {};
+    renderReview();
+  });
+}).catch((e) => {
+  document.getElementById("uploadStatus").textContent = "ログインエラー: " + e.message;
+});
+
+window.showTab = function(name){
+  document.getElementById("tab-capture").classList.toggle("active", name==="capture");
+  document.getElementById("tab-review").classList.toggle("active", name==="review");
+  document.getElementById("tabBtnCapture").classList.toggle("active", name==="capture");
+  document.getElementById("tabBtnReview").classList.toggle("active", name==="review");
+};
+
+async function resizeImage(file, maxDim){
+  const img = await new Promise((resolve, reject) => {
+    const im = new Image();
+    im.onload = () => resolve(im);
+    im.onerror = reject;
+    im.src = URL.createObjectURL(file);
+  });
+  const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(img.width * scale);
+  canvas.height = Math.round(img.height * scale);
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+  return dataUrl.split(",")[1];
+}
+
+async function sha256Hex(base64){
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+document.getElementById("photoInput").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const statusEl = document.getElementById("uploadStatus");
+  statusEl.textContent = "アップロード中…";
+  try {
+    const base64 = await resizeImage(file, 1600);
+    const hash = await sha256Hex(base64);
+    const dup = Object.values(slips).some(s => s.photoHash === hash);
+    if (dup) {
+      statusEl.textContent = "この写真は既に送信済みのようです(同じ内容と判定)。それでも送る場合はもう一度選んでください。";
+    }
+    const newRef = push(ref(db, "slips"));
+    await set(newRef, {
+      capturedAt: new Date().toISOString(),
+      photoBase64: base64,
+      photoHash: hash,
+      status: "pending"
+    });
+    statusEl.textContent = "送信しました。次回の定期解析(10日・20日・月末)で下書きが作成されます。";
+  } catch (err) {
+    statusEl.textContent = "エラー: " + err.message;
+  }
+  e.target.value = "";
+});
+
+function statusLabel(s){
+  return {
+    pending: "解析待ち",
+    needs_review: "確認待ち",
+    approved: "承認済み(登録待ち)",
+    rejected: "却下",
+    registered: "登録済み",
+    registration_failed: "登録失敗"
+  }[s] || s;
+}
+
+function renderRecent(){
+  const list = Object.entries(slips)
+    .sort((a,b) => (b[1].capturedAt||"").localeCompare(a[1].capturedAt||""))
+    .slice(0, 30);
+  const el = document.getElementById("recentList");
+  if (list.length === 0){ el.innerHTML = '<div class="empty">まだ撮影した伝票はありません</div>'; return; }
+  el.innerHTML = list.map(([id, s]) => {
+    const d = s.draft || {};
+    const sub = s.status === "registration_failed" && s.registration && s.registration.error
+      ? '<div class="muted">' + escapeHtml(s.registration.error) + '</div>' : "";
+    return '<div class="card"><div class="row">'
+      + '<img class="thumb" src="data:image/jpeg;base64,' + (s.photoBase64||"") + '">'
+      + '<div style="flex:1;min-width:0">'
+      + '<div>' + (d.vendorName ? escapeHtml(d.vendorName) : (s.capturedAt ? new Date(s.capturedAt).toLocaleString("ja-JP") : "")) + '</div>'
+      + (d.totalInclTax ? '<div class="muted">¥' + Number(d.totalInclTax).toLocaleString() + '</div>' : "")
+      + sub
+      + '</div>'
+      + '<span class="badge b-' + s.status + '">' + statusLabel(s.status) + '</span>'
+      + '</div></div>';
+  }).join("");
+}
+
+function escapeHtml(s){
+  return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+function renderReview(){
+  const entries = Object.entries(slips).filter(([,s]) => s.status === "needs_review");
+  const countEl = document.getElementById("reviewCount");
+  countEl.textContent = entries.length > 0 ? " (" + entries.length + ")" : "";
+  const el = document.getElementById("reviewList");
+  if (entries.length === 0){ el.innerHTML = '<div class="empty">確認待ちの下書きはありません</div>'; return; }
+
+  el.innerHTML = entries.map(([id, s]) => {
+    const d = s.draft || {};
+    const items = d.items || [];
+    const vendorOptions = Object.entries(vendorsCache)
+      .map(([vid, v]) => '<option value="' + vid + '"' + (d.vendorId===vid ? " selected":"") + '>' + escapeHtml(v.name) + '</option>')
+      .join("");
+    const needsVendor = !!d.unmatchedVendor;
+
+    let warn = "";
+    if (d.duplicateWarning) warn += '<div class="warn-box">⚠️ 重複の疑い: ' + escapeHtml(d.duplicateWarning) + '</div>';
+    if (d.taxInclusiveAssumed) warn += '<div class="warn-box">ℹ️ この業者は伝票の合計が税抜のため、税込に換算しています</div>';
+    if (needsVendor) warn += '<div class="warn-box">⚠️ 業者が自動で特定できませんでした。下で選んでください</div>';
+
+    return '<div class="review-card" data-id="' + id + '">'
+      + '<img src="data:image/jpeg;base64,' + (s.photoBase64||"") + '">'
+      + warn
+      + '<div class="field"><label>業者</label>'
+      + (needsVendor
+          ? '<select class="f-vendor">' + '<option value="">選んでください</option>' + vendorOptions + '</select>'
+          : '<input class="f-vendor-fixed" type="text" value="' + escapeHtml(d.vendorName||"") + '" readonly>')
+      + '</div>'
+      + '<div class="field"><label>日付</label><input class="f-date" type="date" value="' + escapeHtml(d.date||"") + '"></div>'
+      + '<table class="items"><thead><tr><th>品名</th><th>数量</th><th>単位</th><th>税抜単価</th></tr></thead><tbody>'
+      + items.map((it, idx) =>
+          '<tr><td><input class="f-item-name" data-idx="' + idx + '" value="' + escapeHtml(it.name||"") + '"></td>'
+          + '<td><input class="f-item-qty" data-idx="' + idx + '" value="' + escapeHtml(it.qty??"") + '" style="width:50px"></td>'
+          + '<td><input class="f-item-unit" data-idx="' + idx + '" value="' + escapeHtml(it.unit||"") + '" style="width:40px"></td>'
+          + '<td><input class="f-item-price" data-idx="' + idx + '" value="' + escapeHtml(it.priceExclTax??"") + '" style="width:70px"></td></tr>'
+        ).join("")
+      + '</tbody></table>'
+      + '<div class="field"><label>税抜小計(分かれば)</label><input class="f-subtotal" type="number" value="' + (d.subtotalExclTax??"") + '"></div>'
+      + '<div class="field"><label>税込合計</label><input class="f-total" type="number" value="' + (d.totalInclTax??"") + '"></div>'
+      + '<div class="actions">'
+      + '<button class="btn-reject" onclick="rejectSlip(\'' + id + '\')">却下</button>'
+      + '<button class="btn-approve" ' + (needsVendor ? "disabled" : "") + ' onclick="approveSlip(\'' + id + '\')">承認</button>'
+      + '</div></div>';
+  }).join("");
+
+  // 業者を選んだら承認ボタンを有効化
+  el.querySelectorAll(".f-vendor").forEach(sel => {
+    sel.addEventListener("change", (e) => {
+      const card = e.target.closest(".review-card");
+      card.querySelector(".btn-approve").disabled = !e.target.value;
+    });
+  });
+}
+
+function collectDraftFromCard(card){
+  const items = [];
+  card.querySelectorAll(".f-item-name").forEach((input, idx) => {
+    items.push({
+      name: input.value,
+      qty: card.querySelectorAll(".f-item-qty")[idx].value,
+      unit: card.querySelectorAll(".f-item-unit")[idx].value,
+      priceExclTax: Number(card.querySelectorAll(".f-item-price")[idx].value) || 0
+    });
+  });
+  const vendorSel = card.querySelector(".f-vendor");
+  const vendorId = vendorSel ? vendorSel.value : null;
+  const draft = {
+    date: card.querySelector(".f-date").value,
+    items: items,
+    subtotalExclTax: card.querySelector(".f-subtotal").value ? Number(card.querySelector(".f-subtotal").value) : null,
+    totalInclTax: Number(card.querySelector(".f-total").value) || 0
+  };
+  if (vendorId){
+    draft.vendorId = vendorId;
+    draft.vendorName = (vendorsCache[vendorId] || {}).name || "";
+    draft.unmatchedVendor = false;
+  }
+  return draft;
+}
+
+window.approveSlip = async function(id){
+  const card = document.querySelector('.review-card[data-id="' + id + '"]');
+  const draftUpdate = collectDraftFromCard(card);
+  const existing = (slips[id] || {}).draft || {};
+  await update(ref(db, "slips/" + id), {
+    status: "approved",
+    draft: Object.assign({}, existing, draftUpdate),
+    review: { reviewedAt: new Date().toISOString(), decision: "approved" }
+  });
+};
+
+window.rejectSlip = async function(id){
+  await update(ref(db, "slips/" + id), {
+    status: "rejected",
+    review: { reviewedAt: new Date().toISOString(), decision: "rejected" }
+  });
+};
+</script>
+</body>
+</html>
