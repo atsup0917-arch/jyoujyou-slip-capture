@@ -184,10 +184,11 @@ function statusLabel(s){
 
 function renderRecent(){
   const list = Object.entries(slips)
+    .filter(([,s]) => s.status !== "registered")
     .sort((a,b) => (b[1].capturedAt||"").localeCompare(a[1].capturedAt||""))
     .slice(0, 30);
   const el = document.getElementById("recentList");
-  if (list.length === 0){ el.innerHTML = '<div class="empty">まだ撮影した伝票はありません</div>'; return; }
+  if (list.length === 0){ el.innerHTML = '<div class="empty">確認が必要な伝票はありません</div>'; return; }
   el.innerHTML = list.map(([id, s]) => {
     const d = s.draft || {};
     const sub = s.status === "registration_failed" && s.registration && s.registration.error
